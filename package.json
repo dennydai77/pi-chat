@@ -1,0 +1,23 @@
+{
+  "name": "pi-chat",
+  "version": "0.1.1",
+  "description": "A backend and a <pi-chat> web component that let several users each talk to their own Pi coding agent. No dependencies.",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "main": "server.mjs",
+  "exports": {
+    ".": "./server.mjs",
+    "./server.mjs": "./server.mjs",
+    "./pi-chat.js": "./pi-chat.js",
+    "./probe-extension.ts": "./probe-extension.ts",
+    "./test/fake-pi.mjs": "./test/fake-pi.mjs",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": { "node": ">=20" },
+  "repository": { "type": "git", "url": "git+https://github.com/dennydai77/pi-chat.git" }
+}

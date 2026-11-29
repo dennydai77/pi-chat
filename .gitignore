@@ -1,0 +1,12 @@
+node_modules/
+.DS_Store
+*.log
+
+# local settings: your own backend configuration and hooks stay on this machine
+pi-chat.config.json
+*.local.json
+.env
+.env.*
+
+# Pi: project settings, trust records and sessions stay local
+.pi/
