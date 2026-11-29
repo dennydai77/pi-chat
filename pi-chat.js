@@ -98,10 +98,13 @@ export function parseMarkdown(source) {
       if (!indented) nextNumber = 0;                 // a nested bullet list belongs to the item above it
       continue;
     }
-    const para = [];
+    // Always take this line: nothing above wanted it. The conditions below are looser than the ones
+    // above (a fence followed by more text, a heading with U+2028 in it), so they may refuse it
+    // too, and a line that nobody takes would be looked at forever.
+    const para = [lines[i++]];
     while (i < lines.length && lines[i].trim() && !/^\s{0,3}(`{3,}|~{3,})/.test(lines[i]) && !/^#{1,3}\s/.test(lines[i])
       && !bullet.test(lines[i]) && !numbered.test(lines[i])
-      && !(para.length && isTableRow(lines[i]) && i + 1 < lines.length && isTableRule(lines[i + 1]))) para.push(lines[i++]);
+      && !(isTableRow(lines[i]) && i + 1 < lines.length && isTableRule(lines[i + 1]))) para.push(lines[i++]);
     blocks.push({ type: 'p', children: parseInline(para.join('\n')) });
     if (!indented) nextNumber = 0;
   }

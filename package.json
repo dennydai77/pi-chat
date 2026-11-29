@@ -1,6 +1,6 @@
 {
   "name": "pi-chat",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "A backend and a <pi-chat> web component that let several users each talk to their own Pi coding agent. No dependencies.",
   "private": true,
   "type": "module",

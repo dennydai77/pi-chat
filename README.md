@@ -36,7 +36,7 @@
 
 ```sh
 git clone https://github.com/dennydai77/pi-chat.git          # 單獨使用
-npm install github:dennydai77/pi-chat#v0.1.1                 # 或當成另一個專案的相依套件
+npm install github:dennydai77/pi-chat#v0.1.2                 # 或當成另一個專案的相依套件
 ```
 
 以 npm 安裝時，下面的 `server.mjs` 與 `pi-chat.js` 在 `node_modules/pi-chat/` 裡。
@@ -348,11 +348,11 @@ export default function notes(pi: ExtensionAPI) {
 npm test          # 即 node --test test/*.test.mjs
 ```
 
-測試用 `test/fake-pi.mjs` 假扮 Pi，不需要模型也不花錢。涵蓋通行碼、Origin 與 CORS、工具限制、身分與對話歸屬、兩個使用者同時對話時訊息、事件與上下文用量互不混入、上下文防護、行程清理（含對後端送 `SIGINT`、`SIGTERM`、`SIGHUP`），以及訊息消毒。
+測試用 `test/fake-pi.mjs` 假扮 Pi，不需要模型也不花錢。涵蓋通行碼、Origin 與 CORS、工具限制、身分與對話歸屬、兩個使用者同時對話時訊息、事件與上下文用量互不混入、上下文防護、行程清理（含對後端送 `SIGINT`、`SIGTERM`、`SIGHUP`）、訊息消毒，以及 markdown 解析一定會結束。
 
 ## 版本與相容性
 
-目前版本 **0.1.1**。在 1.0 之前，設定項目與事件格式都可能改變；升級前請看版本標籤之間的差異。
+目前版本 **0.1.2**。在 1.0 之前，設定項目與事件格式都可能改變；升級前請看版本標籤之間的差異。
 
 | | 需要 | 已測 |
 |---|---|---|
@@ -360,6 +360,15 @@ npm test          # 即 node --test test/*.test.mjs
 | Node：執行後端與測試 | 20 以上 | 20.20.2 與 24.22.1（全部測試在兩者都通過） |
 
 Pi 自己要求 Node 22.19 以上。後端只是用指令啟動 `pi`，兩者可以用不同的 Node；但通常是同一個，那時實際的下限就是 Pi 的要求。
+
+### 0.1.2 的變更
+
+修正模型回答中的某些內容會讓頁面當掉的問題。0.1.1 遇到下面任何一種行時，markdown 解析不會結束，頁面會失去回應，並持續占用記憶體：
+
+- 以三個以上的反引號或 `~` 開頭，但不是支援的程式碼區塊開頭，例如 `` ```npm test``` ``、`` ```js title="a.js" ``、`` ```src/main.js ``。
+- 標題裡有 U+2028 或 U+2029（Unicode 的換行、分段字元）。
+
+現在這些行會當成一般段落顯示。沒有新增支援的語法，設定項目與事件格式都沒有改變。使用 0.1.1 的頁面請升級。
 
 ### 升級 Pi 之前與之後
 
