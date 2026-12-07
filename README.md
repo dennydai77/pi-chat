@@ -83,6 +83,10 @@ pi-chat listening on http://127.0.0.1:8770 (127.0.0.1 only)
 就這樣。元件用 shadow DOM，樣式不會和你的頁面互相影響；想調顏色可以設這幾個 CSS 變數：
 `--pi-chat-bg`、`--pi-chat-fg`、`--pi-chat-dim`、`--pi-chat-line`、`--pi-chat-accent`、`--pi-chat-warn`。
 
+要改得更多，可以參考 `examples/ai-assistant/index.html`：一個完整的頁面（星空背景、狀態膠囊、建議問題、空白提示）。
+它不修改 `pi-chat.js`，而是把主題樣式附加到元件的 shadow root（模式是 `open`），並用 `pi-chat-state` 事件與 `/info` 更新頂部的狀態。
+內部的 class 名稱不是公開介面，升級元件後請確認樣式仍然正確。建議問題寫在頁面裡，請換成你的部署真的能回答的問題。
+
 ### 元件的介面
 
 | | |

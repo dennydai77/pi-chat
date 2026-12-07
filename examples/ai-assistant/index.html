@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI 助理 · pi-chat</title>
+<style>
+  :root {
+    --bg: #07060f;
+    --fg: #e9ecf7;
+    --dim: #8d93ad;
+    --glass: rgba(18, 17, 40, .55);
+    --glass-line: rgba(255, 255, 255, .09);
+    --violet: #8b7bff;
+    --cyan: #2ad4e8;
+    --ok: #4ade9b;
+    --warn: #ffbf69;
+    --bad: #ff7b8a;
+    --font: "Microsoft JhengHei UI", "Microsoft JhengHei", "Noto Sans TC", "PingFang TC", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font: 14px/1.6 var(--font); color: var(--fg); background: var(--bg); overflow: hidden;
+    background-image:
+      radial-gradient(60vw 50vh at 12% -8%, rgba(139, 92, 246, .34), transparent 70%),
+      radial-gradient(55vw 55vh at 78% 38%, rgba(20, 184, 166, .22), transparent 70%),
+      radial-gradient(50vw 40vh at 30% 70%, rgba(56, 66, 160, .18), transparent 70%),
+      radial-gradient(40vw 30vh at 95% -5%, rgba(59, 130, 246, .25), transparent 70%);
+  }
+  #stars { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
+
+  .shell { position: relative; z-index: 1; height: 100%; max-width: 1120px; margin: 0 auto; padding: 16px 20px 0; display: flex; flex-direction: column; }
+
+  /* ---- 頂部卡片 ---- */
+  .top {
+    position: relative; display: flex; align-items: center; gap: 16px; padding: 16px 20px; border-radius: 22px;
+    background: linear-gradient(120deg, rgba(76, 29, 149, .28), rgba(15, 23, 42, .35) 45%, rgba(13, 148, 136, .14));
+    border: 1px solid var(--glass-line); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    box-shadow: 0 10px 40px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 255, 255, .06);
+  }
+  .top::before {   /* 漸層描邊 */
+    content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none;
+    background: linear-gradient(110deg, rgba(167, 139, 250, .55), rgba(255, 255, 255, .05) 40%, rgba(45, 212, 191, .45));
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude;
+  }
+  .orb {
+    flex: 0 0 52px; height: 52px; border-radius: 50%;
+    background: radial-gradient(circle at 34% 30%, #f5f3ff 0 6%, #c4b5fd 14%, #7c3aed 46%, #312e81 78%, #1e1b4b);
+    box-shadow: 0 0 0 4px rgba(139, 123, 255, .12), 0 0 26px rgba(139, 92, 246, .65), inset -6px -8px 14px rgba(0, 0, 0, .35);
+    animation: breathe 5s ease-in-out infinite;
+  }
+  @keyframes breathe { 50% { box-shadow: 0 0 0 6px rgba(139, 123, 255, .08), 0 0 38px rgba(139, 92, 246, .85), inset -6px -8px 14px rgba(0, 0, 0, .35); } }
+  .title .eyebrow { font-size: 11px; letter-spacing: .32em; color: #b9b3e6; text-transform: uppercase; }
+  .title h1 { margin: 2px 0 0; font-size: 22px; font-weight: 600; letter-spacing: .06em; }
+  .pills { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+  .pill, .pills button {
+    font: 500 13px/1 var(--font); color: #dfe3f5; padding: 9px 14px; border-radius: 999px; white-space: nowrap;
+    background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .12);
+  }
+  .pills button { cursor: pointer; transition: background .2s, border-color .2s, transform .2s; }
+  .pills button:hover { background: rgba(255, 255, 255, .1); border-color: rgba(167, 139, 250, .5); transform: translateY(-1px); }
+  .pills button:disabled { opacity: .4; cursor: default; transform: none; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; vertical-align: 1px; background: var(--dim); }
+  .dot.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+  .dot.busy { background: var(--cyan); box-shadow: 0 0 8px var(--cyan); animation: blink 1s ease-in-out infinite; }
+  .dot.warn { background: var(--warn); box-shadow: 0 0 8px var(--warn); }
+  .dot.bad { background: var(--bad); box-shadow: 0 0 8px var(--bad); }
+  @keyframes blink { 50% { opacity: .35; } }
+
+  /* ---- 建議問題 ---- */
+  .chips { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 2px 2px; }
+  .chips button {
+    font: 13px/1 var(--font); color: #e4e6f6; padding: 11px 16px; border-radius: 999px; cursor: pointer;
+    background: rgba(255, 255, 255, .04); border: 1px solid rgba(167, 139, 250, .32);
+    transition: background .2s, border-color .2s, box-shadow .2s, transform .2s;
+  }
+  .chips button:hover { background: rgba(139, 123, 255, .14); border-color: rgba(167, 139, 250, .7); box-shadow: 0 0 18px rgba(139, 92, 246, .25); transform: translateY(-1px); }
+  .chips button:disabled { opacity: .4; cursor: default; transform: none; box-shadow: none; }
+  body.has-msgs .chips { display: none; }
+
+  /* ---- 對話區 ---- */
+  .stage { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  pi-chat { flex: 1; min-height: 0; display: flex; }
+  .empty { position: absolute; left: 0; right: 0; top: 42%; transform: translateY(-50%); text-align: center; pointer-events: none; transition: opacity .3s; }
+  .empty h2 { margin: 0 0 8px; font-size: 20px; font-weight: 600; letter-spacing: .08em; }
+  .empty p { margin: 0; color: var(--dim); }
+  body.has-msgs .empty { display: none; }
+
+  .notoken { margin: 40px auto; max-width: 520px; padding: 20px 24px; border-radius: 16px; background: var(--glass); border: 1px solid var(--glass-line); color: #ccd2ea; }
+
+  @media (max-width: 720px) {
+    .shell { padding: 10px 10px 0; }
+    .top { flex-wrap: wrap; }
+    .pills { margin-left: 0; justify-content: flex-start; }
+  }
+  @media (prefers-reduced-motion: reduce) { .orb, .dot.busy { animation: none; } }
+</style>
+</head>
+<body>
+<canvas id="stars"></canvas>
+<div class="shell">
+  <header class="top">
+    <div class="orb" aria-hidden="true"></div>
+    <div class="title">
+      <div class="eyebrow">Pi · AI Assistant</div>
+      <h1>AI 助理</h1>
+    </div>
+    <div class="pills">
+      <span class="pill" id="status"><span class="dot"></span><span>尚未連線</span></span>
+      <span class="pill" id="model" hidden></span>
+      <span class="pill" id="slots" hidden></span>
+      <button type="button" id="newChat">開新對話</button>
+      <button type="button" id="endChat">結束</button>
+    </div>
+  </header>
+
+  <div class="chips" id="chips">
+    <button type="button">這個目錄裡有哪些檔案？</button>
+    <button type="button">說明 start.sh 在做什麼</button>
+    <button type="button">pi-chat 現在的設定是什麼？</button>
+    <button type="button">摘要 server.log 的內容</button>
+  </div>
+
+  <div class="stage">
+    <div class="empty" aria-hidden="true">
+      <h2>想知道什麼？</h2>
+      <p>直接輸入問題，或點上面的建議開始。</p>
+    </div>
+    <pi-chat endpoint="http://127.0.0.1:8770"></pi-chat>
+  </div>
+</div>
+
+<script type="module">
+import { PiChat } from '../../pi-chat.js';
+
+// 注入元件內部（shadow DOM 是 open）的主題樣式；不修改 pi-chat.js 本身
+const THEME = `
+  :host { background: transparent; font: 14px/1.65 "Microsoft JhengHei UI", "Microsoft JhengHei", "Noto Sans TC", system-ui, sans-serif;
+    --pi-chat-fg: #e9ecf7; --dim: #8d93ad; --line: rgba(255,255,255,.09); --accent: #8b7bff; --warn: #ffbf69; --bad: #ff7b8a; color: #e9ecf7; }
+  header { border: 0; padding: 12px 4px 2px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; color: var(--dim); font-size: 12px; }
+  header .row, header .cwd, header .user, header .ctx { margin: 0; }
+  header .row { gap: 6px; }
+  .tool { border-radius: 999px; padding: 1px 9px; background: rgba(255,255,255,.04); border-color: rgba(255,255,255,.1); font-size: 11px; }
+  .readonly { color: #4ade9b; }
+  header .ctx .bar { flex-basis: 110px; height: 6px; background: rgba(255,255,255,.08); }
+  header .ctx .bar i { background: linear-gradient(90deg, #8b7bff, #2ad4e8); border-radius: 3px; }
+
+  #state { border: 0; padding: 4px 6px; min-height: 0; }
+  #state:not(.warn):not(.bad):not(:has(button)):not(:has(.spin)) { display: none; }
+  #state button { border-radius: 999px; padding: 4px 14px; }
+  .spin { background: #2ad4e8; box-shadow: 0 0 8px #2ad4e8; }
+
+  #log { padding: 18px 4px 12px; gap: 16px; scrollbar-width: thin; scrollbar-color: rgba(139,123,255,.35) transparent; }
+  .msg.user { max-width: 78%; padding: 10px 16px; border-radius: 18px 18px 4px 18px; color: #fff;
+    background: linear-gradient(135deg, rgba(124,92,255,.42), rgba(34,199,230,.26)); border: 1px solid rgba(255,255,255,.14);
+    box-shadow: 0 6px 22px rgba(76,29,149,.3); }
+  .msg.assistant { align-self: flex-start; max-width: 92%; padding: 14px 18px; border-radius: 4px 18px 18px 18px;
+    background: rgba(18,17,40,.55); border: 1px solid rgba(255,255,255,.08); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    box-shadow: 0 6px 24px rgba(0,0,0,.25); }
+  .msg.assistant > :last-child { margin-bottom: 0; }
+  .msg.assistant strong, .msg.assistant b { color: #fff; }
+  code { background: rgba(139,123,255,.16); border-radius: 5px; padding: 1px 5px; }
+  pre { background: rgba(5,5,15,.6); border-color: rgba(255,255,255,.08); border-radius: 10px; padding: 10px 12px; }
+  table th { background: rgba(139,123,255,.14); }
+  th, td { border-color: rgba(255,255,255,.1); }
+  details.call { border-radius: 12px; background: rgba(5,5,15,.35); border-color: rgba(255,255,255,.08); }
+  details.call summary { padding: 6px 10px; }
+  details.call .name { color: #a99dff; }
+  .queried { margin-top: 6px; }
+  .queried.yes::before { color: #4ade9b; }
+  .note { border-left-color: rgba(139,123,255,.4); }
+
+  form { margin: 8px 0 16px; padding: 10px 10px 10px 18px; gap: 10px; align-items: stretch; border-radius: 20px;
+    background: linear-gradient(rgba(14,13,32,.82), rgba(14,13,32,.82)) padding-box,
+                linear-gradient(110deg, rgba(167,139,250,.6), rgba(255,255,255,.06) 45%, rgba(45,212,191,.55)) border-box;
+    border: 1px solid transparent; box-shadow: 0 10px 40px rgba(0,0,0,.4); transition: box-shadow .25s; }
+  form:focus-within { box-shadow: 0 10px 40px rgba(0,0,0,.4), 0 0 0 3px rgba(139,123,255,.18), 0 0 30px rgba(139,92,246,.25); }
+  textarea { background: transparent; border: 0; height: 56px; padding: 8px 2px; font-size: 14.5px; color: #eef0fa; }
+  textarea::placeholder { color: #7d83a0; }
+  textarea:focus { outline: none; }
+  button { border-radius: 999px; }
+  form button[type=submit] { min-width: 88px; border: 0; border-radius: 16px; padding: 0 22px; font-weight: 600; font-size: 15px; color: #fff; letter-spacing: .1em;
+    background: linear-gradient(135deg, #8b7bff, #22c7e6); box-shadow: 0 6px 20px rgba(99,102,241,.45); transition: filter .2s, transform .2s; }
+  form button[type=submit]:hover:not(:disabled) { filter: brightness(1.1); transform: translateY(-1px); }
+  form button[type=submit]:disabled { opacity: .45; box-shadow: none; }
+  button.stop { border-radius: 16px; padding: 0 18px; background: rgba(255,123,138,.1); }
+`;
+
+const chat = document.querySelector('pi-chat');
+const $ = (id) => document.getElementById(id);
+const statusDot = $('status').querySelector('.dot');
+const statusText = $('status').querySelector('span:last-child');
+const chipButtons = [...document.querySelectorAll('#chips button')];
+
+const root = chat.shadowRoot;
+root.append(Object.assign(document.createElement('style'), { textContent: THEME }));
+const log = root.getElementById('log');
+const state = root.getElementById('state');
+const send = root.querySelector('form button[type=submit]');
+
+// 有訊息後收起建議與空白提示
+new MutationObserver(() => document.body.classList.toggle('has-msgs', !!log.querySelector('.msg'))).observe(log, { childList: true });
+
+// 把元件的狀態列同步到頂部的狀態膠囊
+function syncStatus() {
+  const text = (state.querySelector('span:not(.spin)')?.textContent || '').trim();
+  let cls = 'ok';
+  if (state.classList.contains('bad')) cls = 'bad';
+  else if (state.classList.contains('warn')) cls = 'warn';
+  else if (state.querySelector('.spin')) cls = 'busy';
+  else if (!chat.conversation) cls = '';
+  statusDot.className = 'dot ' + cls;
+  statusText.textContent = text || (chat.conversation ? '已連線' : '尚未連線');
+  const ready = !!chat.conversation && !chat.busy;
+  chipButtons.forEach((b) => (b.disabled = !ready));
+  $('endChat').disabled = !chat.conversation;
+}
+new MutationObserver(syncStatus).observe(state, { childList: true, subtree: true, characterData: true, attributes: true });
+chat.addEventListener('pi-chat-state', syncStatus);
+
+// 模型名稱與對話名額
+async function refreshInfo() {
+  try {
+    const res = await fetch(`${chat.endpoint}/info`, { headers: { Authorization: `Bearer ${chat.token}` }, cache: 'no-store', credentials: 'omit' });
+    if (!res.ok) return;
+    const info = await res.json();
+    if (info.model) {
+      const name = String(info.model).split('/').pop().replace(/^qwen4-35b-a3b$/i, 'Qwen4-35B-A3B');
+      Object.assign($('model'), { textContent: name, title: info.model, hidden: false });
+    }
+    if (info.maxConversations) Object.assign($('slots'), { textContent: `對話 ${info.conversations} / ${info.maxConversations}`, hidden: false });
+  } catch { /* 後端沒回應時保持原樣 */ }
+}
+
+chipButtons.forEach((b) => b.addEventListener('click', () => { if (!b.disabled) chat.send(b.textContent); }));
+$('endChat').addEventListener('click', async () => { await chat.close(); syncStatus(); refreshInfo(); });
+$('newChat').addEventListener('click', async () => {
+  // 結束目前對話（釋放名額）後重新載入；通行碼存在這個分頁的 sessionStorage
+  if (chat.conversation) await chat.close();
+  location.reload();
+});
+
+chat.token = PiChat.takeTokenFromHash();
+if (chat.token) {
+  chat.connect().then(() => { syncStatus(); refreshInfo(); });
+} else {
+  document.querySelector('.stage').innerHTML = '<div class="notoken">請用後端啟動時印出的 <b>open</b> 網址（帶 <code>#chat=</code>）開啟這一頁；在 Windows 上點兩下 <b>pi-chat-tunnel.bat</b> 即可。</div>';
+  chipButtons.forEach((b) => (b.disabled = true));
+  $('newChat').disabled = $('endChat').disabled = true;
+}
+syncStatus();
+
+// ---- 星空 ----
+const canvas = $('stars');
+const ctx = canvas.getContext('2d');
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let stars = [];
+function resize() {
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  canvas.width = innerWidth * dpr; canvas.height = innerHeight * dpr;
+  canvas.style.width = innerWidth + 'px'; canvas.style.height = innerHeight + 'px';
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const n = Math.round(innerWidth * innerHeight / 7000);
+  stars = Array.from({ length: n }, () => ({
+    x: Math.random() * innerWidth, y: Math.random() * innerHeight,
+    r: Math.random() < .08 ? 1.4 + Math.random() * .8 : .5 + Math.random() * .8,
+    a: .25 + Math.random() * .65, s: .4 + Math.random() * 1.4, p: Math.random() * Math.PI * 2,
+  }));
+}
+function draw(t) {
+  ctx.clearRect(0, 0, innerWidth, innerHeight);
+  for (const s of stars) {
+    const a = still ? s.a : s.a * (.55 + .45 * Math.sin(t / 1000 * s.s + s.p));
+    ctx.globalAlpha = a; ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2); ctx.fill();
+  }
+  if (!still) requestAnimationFrame(draw);
+}
+addEventListener('resize', () => { resize(); if (still) draw(0); });
+resize(); still ? draw(0) : requestAnimationFrame(draw);
+</script>
+</body>
+</html>
