@@ -23,6 +23,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { inspectImage } from './pi-chat.js';   // the same check the page runs before it sends an image
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PROBE = join(HERE, 'probe-extension.ts');
@@ -43,7 +44,13 @@ export const DEFAULTS = Object.freeze({
   maxConversations: 3,
   idleMinutes: 15,                   // a conversation nobody talks to is ended after this
   disconnectGraceSeconds: 30,        // ...or this long after its last event stream closed
-  maxBodyBytes: 64 * 1024,
+  maxBodyBytes: 64 * 1024,           // a request body; the text of a message and its text files count here
+  maxImages: 4,                      // images per message (0: no images)
+  maxImageBytes: 5 * 1024 * 1024,    // one image, decoded; a message with images may be this much larger
+  maxFiles: 10,                      // text files per message (0: no files)
+  // An image or a file can carry instructions for the model (prompt injection) that no check can
+  // find. With a tool that can write or run commands, such instructions could act on this machine:
+  attachmentsWithWriteTools: false,  // false: no attachments while any active tool is not read-only
   // When a conversation outgrows the model's window, a local runtime drops the oldest tokens without
   // saying so and the model answers from what is left. New messages are refused before that point:
   contextMinFreeTokens: 8000,        // ...once fewer than this many tokens of the window are free (0: off)
@@ -168,7 +175,11 @@ export function loadConfig(file, overrides = {}) {
   for (const key of ['maxConversations', 'idleMinutes', 'disconnectGraceSeconds', 'maxBodyBytes', 'startupSeconds', 'eventBuffer']) {
     if (typeof c[key] !== 'number' || !(c[key] > 0)) throw new Error(`${key} must be a positive number`);
   }
+  for (const key of ['maxImages', 'maxImageBytes', 'maxFiles']) {
+    if (!Number.isInteger(c[key]) || c[key] < 0) throw new Error(`${key} must be a whole number, 0 or more`);
+  }
   if (typeof c.flagUnqueriedData !== 'boolean') throw new Error('flagUnqueriedData must be true or false');
+  if (typeof c.attachmentsWithWriteTools !== 'boolean') throw new Error('attachmentsWithWriteTools must be true or false');
   if (typeof c.piBin !== 'string' || !c.piBin) throw new Error('piBin must be a command or a path');
   if (c.piBin.includes('/')) c.piBin = resolve(base, c.piBin);
   return Object.freeze(c);
@@ -227,6 +238,71 @@ function resultText(result) {
   return result.content.map((part) => (part?.type === 'text' && typeof part.text === 'string' ? part.text : part?.type === 'image' ? '[image]' : '')).join('');
 }
 
+// ---- attachments ----
+
+/** The image types Pi passes to a model, each with the bytes its files start with. */
+const IMAGE_TYPES = {
+  'image/png': (b) => b.length > 8 && b.readUInt32BE(0) === 0x89504e47,
+  'image/jpeg': (b) => b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
+  'image/gif': (b) => b.length > 6 && b.toString('latin1', 0, 4) === 'GIF8',
+  'image/webp': (b) => b.length > 12 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP',
+};
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+
+/** A file name fit to show and to quote to the model: one line, no control characters, short. */
+function cleanName(name, fallback) {
+  const text = typeof name === 'string' ? name.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').trim().slice(0, 200) : '';
+  return text || fallback;
+}
+
+const reject400 = (message, code) => Object.assign(new Error(message), { status: 400, ...(code ? { code } : {}) });
+
+/**
+ * The images of a prompt request, checked: a known type whose bytes match it, within the size
+ * and count limits. Returns Pi's ImageContent records and what the chat may show about them.
+ */
+export function checkImages(value, config) {
+  if (value === undefined) return { images: [], shown: [] };
+  if (!Array.isArray(value)) throw reject400('images must be a list');
+  if (value.length > config.maxImages) throw reject400(config.maxImages ? `at most ${config.maxImages} images per message` : 'images are not accepted here', 'too_many_images');
+  const images = [];
+  const shown = [];
+  value.forEach((item, i) => {
+    if (!item || typeof item !== 'object') throw reject400('each image must be an object');
+    const { mimeType, data } = item;
+    if (!(mimeType in IMAGE_TYPES)) throw reject400('images must be PNG, JPEG, GIF or WebP', 'image_type');
+    if (typeof data !== 'string' || !data || data.length % 4 !== 0 || !BASE64.test(data)) throw reject400('image data must be base64');
+    const bytes = Buffer.from(data, 'base64');
+    if (bytes.length > config.maxImageBytes) throw Object.assign(new Error(`an image may be at most ${config.maxImageBytes} bytes`), { status: 413, code: 'image_too_large' });
+    if (!IMAGE_TYPES[mimeType](bytes)) throw reject400(`image ${i + 1} is not a ${mimeType} file`, 'image_type');
+    const hidden = inspectImage(bytes, mimeType);
+    if (hidden) throw reject400(`image ${i + 1}: ${hidden}`, 'image_hidden_data');
+    images.push({ type: 'image', data, mimeType });
+    shown.push({ kind: 'image', name: cleanName(item.name, `image-${i + 1}`), mimeType, bytes: bytes.length });
+  });
+  return { images, shown };
+}
+
+/** The text files of a prompt request: names and UTF-8 text, quoted into the message for Pi. */
+export function checkFiles(value, config) {
+  if (value === undefined) return { files: [], shown: [] };
+  if (!Array.isArray(value)) throw reject400('files must be a list');
+  if (value.length > config.maxFiles) throw reject400(config.maxFiles ? `at most ${config.maxFiles} files per message` : 'files are not accepted here', 'too_many_files');
+  const files = value.map((item, i) => {
+    if (!item || typeof item !== 'object' || typeof item.text !== 'string') throw reject400('each file must have its text');
+    if (item.text.includes('\0')) throw reject400('files must be text', 'file_type');
+    return { name: cleanName(item.name, `file-${i + 1}`), text: item.text };
+  });
+  return { files, shown: files.map((f) => ({ kind: 'file', name: f.name, bytes: Buffer.byteLength(f.text) })) };
+}
+
+/** What Pi gets: the message, then each file between lines that name it. */
+export function withFiles(message, files) {
+  if (!files.length) return message;
+  const quoted = files.map((f) => `<<< 附件：${f.name} >>>\n${f.text.replace(/\n?$/, '\n')}<<< 附件結束：${f.name} >>>`);
+  return [message, ...quoted].filter(Boolean).join('\n\n');
+}
+
 class Conversation {
   constructor(server, id, identity, profile) {
     this.server = server;
@@ -250,6 +326,7 @@ class Conversation {
     this.turnText = '';          // what the model has said in the current run
     this.turnTools = 0;          // tool calls in the current run
     this.lastPrompt = '';
+    this.images = null;          // does the model take images? true / false / null (not known)
     this.ready = new Promise((ok, fail) => { this._ready = ok; this._fail = fail; });
     this.ready.catch(() => {});
     this.exited = new Promise((done) => { this._exited = done; });
@@ -383,9 +460,16 @@ class Conversation {
     this.tools = tools;
     if (first) {
       clearTimeout(this.startTimer);
-      this.state = 'idle';
-      this.emit({ type: 'ready', tools, cwd: this.profile.cwd, options: { flagUnqueriedData: this.config.flagUnqueriedData } });
-      this._ready();
+      // what the model takes as input decides whether images can be sent; unknown is left to Pi
+      this.rpc({ type: 'get_state' }, 5000).then((state) => {
+        const input = state?.model?.input;
+        if (Array.isArray(input)) this.images = input.includes('image');
+      }).catch(() => {}).finally(() => {
+        if (this.closed) return;
+        this.state = 'idle';
+        this.emit({ type: 'ready', tools, cwd: this.profile.cwd, options: { flagUnqueriedData: this.config.flagUnqueriedData }, attachments: this.attachments });
+        this._ready();
+      });
     }
   }
 
@@ -431,9 +515,31 @@ class Conversation {
     });
   }
 
-  async prompt(message) {
+  /** What the page may attach to a message in this conversation. */
+  get attachments() {
+    const blockedBy = this.attachmentsBlockedBy;
+    if (blockedBy.length) return { images: 0, imageBytes: 0, imagesKnown: this.images !== null, files: 0, textBytes: 0, blockedBy };
+    return { images: this.images === false ? 0 : this.config.maxImages, imageBytes: this.config.maxImageBytes, imagesKnown: this.images !== null,
+      files: this.config.maxFiles, textBytes: this.config.maxBodyBytes };
+  }
+
+  /** The active tools that are not read-only, when they turn attachments off (see attachmentsWithWriteTools). */
+  get attachmentsBlockedBy() {
+    if (this.config.attachmentsWithWriteTools || !this.tools) return [];
+    return this.tools.filter((t) => !t.readOnly).map((t) => t.name);
+  }
+
+  async prompt(message, { images = [], files = [], shown = [] } = {}) {
     await this.ready;
     this.lastUsed = Date.now();
+    if ((images.length || files.length) && message.startsWith('/')) throw reject400('a /command cannot have attachments');
+    const blockedBy = this.attachmentsBlockedBy;
+    if ((images.length || files.length) && blockedBy.length) {
+      throw Object.assign(new Error(`attachments are off while these tools are active: ${blockedBy.join(', ')} (attachmentsWithWriteTools)`), { status: 400, code: 'attachments_blocked' });
+    }
+    if (images.length && this.images === false) {
+      throw Object.assign(new Error('this model does not take images'), { status: 400, code: 'images_unsupported' });
+    }
     // A model that is fed more than its window holds does not fail: the runtime drops the oldest
     // tokens and the model answers from what is left, confidently and wrongly. Refuse before that.
     if (this.full && !message.startsWith('/')) {
@@ -442,9 +548,10 @@ class Conversation {
       this.emit({ type: 'context_full', ...this.context });
       throw error;
     }
-    this.emit({ type: 'user', text: message });
+    this.emit({ type: 'user', text: message, ...(shown.length ? { attachments: shown } : {}) });   // names and sizes only, never the data
     if (!message.startsWith('/')) this.lastPrompt = message;
-    const command = { type: 'prompt', message };
+    const command = { type: 'prompt', message: withFiles(message, files) || (images.length ? '（請看附上的圖片）' : '') };
+    if (images.length) command.images = images;
     // while a run is going, an ordinary message is queued to steer it; /commands run at once
     if (this.state === 'running' && !message.startsWith('/')) command.streamingBehavior = 'steer';
     const data = await this.rpc(command);
@@ -620,15 +727,15 @@ export function createServer(overrides = {}, configFile = null) {
     res.end(text);
   }
 
-  function readBody(req) {
+  function readBody(req, limit = config.maxBodyBytes) {
     return new Promise((resolveBody, reject) => {
       const declared = Number(req.headers['content-length'] ?? 0);
-      if (declared > config.maxBodyBytes) return reject(Object.assign(new Error('request body too large'), { status: 413 }));
+      if (declared > limit) return reject(Object.assign(new Error('request body too large'), { status: 413 }));
       const chunks = [];
       let size = 0;
       req.on('data', (chunk) => {
         size += chunk.length;
-        if (size > config.maxBodyBytes) {
+        if (size > limit) {
           reject(Object.assign(new Error('request body too large'), { status: 413 }));
           req.destroy();
         } else chunks.push(chunk);
@@ -697,7 +804,8 @@ export function createServer(overrides = {}, configFile = null) {
       } catch (error) {
         return send(res, 502, { error: error.message }, origin);
       }
-      return send(res, 201, { id, tools: conversation.tools, cwd: profile.cwd, user: who, options: { flagUnqueriedData: config.flagUnqueriedData } }, origin);
+      return send(res, 201, { id, tools: conversation.tools, cwd: profile.cwd, user: who, options: { flagUnqueriedData: config.flagUnqueriedData },
+        attachments: conversation.attachments }, origin);
     }
 
     // someone else's conversation looks exactly like one that does not exist
@@ -715,12 +823,24 @@ export function createServer(overrides = {}, configFile = null) {
       return;
     }
     if (route === 'POST conversations/:id/prompt') {
-      const body = await readBody(req);
-      if (typeof body.message !== 'string' || !body.message.trim()) return send(res, 400, { error: 'message must be a non-empty string' }, origin);
+      // images are base64 in the body: it may be larger by that much, the rest still counts against maxBodyBytes
+      const body = await readBody(req, config.maxBodyBytes + config.maxImages * (Math.ceil(config.maxImageBytes / 3) * 4 + 1024));
+      let attached;
       try {
-        return send(res, 200, await conversation.prompt(body.message), origin);
+        const images = checkImages(body.images, config);
+        const files = checkFiles(body.files, config);
+        if (typeof body.message !== 'string') throw reject400('message must be a string');
+        if (!body.message.trim() && !images.images.length && !files.files.length) throw reject400('message must be a non-empty string');
+        const textBytes = Buffer.byteLength(body.message) + files.files.reduce((n, f) => n + Buffer.byteLength(f.text), 0);
+        if (textBytes > config.maxBodyBytes) throw Object.assign(new Error(`the message and its files may be at most ${config.maxBodyBytes} bytes of text`), { status: 413, code: 'text_too_large' });
+        attached = { images: images.images, files: files.files, shown: [...images.shown, ...files.shown] };
       } catch (error) {
-        return send(res, 409, { error: error.message, ...(error.code ? { code: error.code } : {}) }, origin);
+        return send(res, error.status ?? 400, { error: error.message, ...(error.code ? { code: error.code } : {}) }, origin);
+      }
+      try {
+        return send(res, 200, await conversation.prompt(body.message.trim() ? body.message : '', attached), origin);
+      } catch (error) {
+        return send(res, error.status ?? 409, { error: error.message, ...(error.code ? { code: error.code } : {}) }, origin);
       }
     }
     if (route === 'POST conversations/:id/abort') {
