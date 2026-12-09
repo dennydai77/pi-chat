@@ -61,6 +61,18 @@
   .pills button { cursor: pointer; transition: background .2s, border-color .2s, transform .2s; }
   .pills button:hover { background: rgba(255, 255, 255, .1); border-color: rgba(167, 139, 250, .5); transform: translateY(-1px); }
   .pills button:disabled { opacity: .4; cursor: default; transform: none; }
+  .pill.picker { display: inline-flex; align-items: center; gap: 6px; padding: 0 6px 0 14px; }
+  .pill.picker label { color: var(--dim); }
+  .pill.picker select {
+    font: 500 13px/1 var(--font); color: #dfe3f5; background: transparent; border: 0; padding: 9px 22px 9px 2px; max-width: 240px;
+    appearance: none; -webkit-appearance: none; cursor: pointer; text-overflow: ellipsis;
+    background-image: linear-gradient(45deg, transparent 50%, #b9b3e6 50%), linear-gradient(135deg, #b9b3e6 50%, transparent 50%);
+    background-position: right 10px center, right 6px center; background-size: 4px 4px; background-repeat: no-repeat;
+  }
+  .pill.picker select:focus { outline: none; }
+  .pill.picker:focus-within { border-color: rgba(167, 139, 250, .6); }
+  .pill.picker select:disabled { opacity: .5; cursor: default; }
+  .pill.picker option, .pill.picker optgroup { background: #15132c; color: #e9ecf7; }
   .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; vertical-align: 1px; background: var(--dim); }
   .dot.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
   .dot.busy { background: var(--cyan); box-shadow: 0 0 8px var(--cyan); animation: blink 1s ease-in-out infinite; }
@@ -109,6 +121,10 @@
     <div class="pills">
       <span class="pill" id="status"><span class="dot"></span><span>尚未連線</span></span>
       <span class="pill" id="model" hidden></span>
+      <span class="pill picker" id="modelPicker" hidden title="切換模型會開始新的對話">
+        <label for="modelSelect">模型</label>
+        <select id="modelSelect"></select>
+      </span>
       <span class="pill" id="slots" hidden></span>
       <button type="button" id="newChat">開新對話</button>
       <button type="button" id="endChat">結束</button>
@@ -225,12 +241,53 @@ async function refreshInfo() {
     const res = await fetch(`${chat.endpoint}/info`, { headers: { Authorization: `Bearer ${chat.token}` }, cache: 'no-store', credentials: 'omit' });
     if (!res.ok) return;
     const info = await res.json();
-    if (info.model) {
+    if (info.model && $('model')) {
       const name = String(info.model).split('/').pop().replace(/^qwen4-35b-a3b$/i, 'Qwen4-35B-A3B');
       Object.assign($('model'), { textContent: name, title: info.model, hidden: false });
     }
     if (info.maxConversations) Object.assign($('slots'), { textContent: `對話 ${info.conversations} / ${info.maxConversations}`, hidden: false });
   } catch { /* 後端沒回應時保持原樣 */ }
+}
+
+// 模型選擇：只有用 start.mjs 啟動時才有 /models；其他部署維持原本的模型膠囊
+const shortName = (id) => String(id).split('/').pop().replace(/^qwen4-35b-a3b$/i, 'Qwen4-35B-A3B');
+async function loadModels() {
+  let data;
+  try {
+    const res = await fetch('/models', { headers: { Authorization: `Bearer ${chat.token}` }, cache: 'no-store' });
+    if (!res.ok) return;
+    data = await res.json();
+  } catch { return; }
+  if (!Array.isArray(data.models) || !data.models.length) return;
+  const select = $('modelSelect');
+  const option = (value, text, title = value) => Object.assign(document.createElement('option'), { value, textContent: text, title });
+  select.replaceChildren(option('', data.piDefault ? `預設（${shortName(data.piDefault)}）` : 'Pi 預設', data.piDefault || 'Pi 的預設模型'));
+  const group = (label, list) => {
+    if (!list.length) return;
+    const g = Object.assign(document.createElement('optgroup'), { label });
+    list.forEach((m) => g.append(option(m.id, shortName(m.id) + (m.context ? `  · ${m.context}` : ''), m.id)));
+    select.append(g);
+  };
+  group('常用', data.models.filter((m) => m.enabled));
+  for (const provider of [...new Set(data.models.map((m) => m.provider))]) group(provider, data.models.filter((m) => m.provider === provider && !m.enabled));
+  select.value = data.current;
+  if (select.value !== data.current) select.append(option(data.current, shortName(data.current))), (select.value = data.current);
+  select.dataset.current = data.current;
+  $('modelPicker').hidden = false;
+  $('model').remove();                          // 下拉選單取代原本的模型膠囊
+  select.addEventListener('change', async () => {
+    select.disabled = true;
+    try {
+      const res = await fetch('/model', { method: 'POST', headers: { Authorization: `Bearer ${chat.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ model: select.value }) });
+      if (!res.ok) throw new Error();
+      // 新模型從新的對話開始：結束目前的對話後重新載入（通行碼存在這個分頁的 sessionStorage）
+      if (chat.conversation) await chat.close();
+      location.reload();
+    } catch {
+      select.value = select.dataset.current;
+      select.disabled = false;
+    }
+  });
 }
 
 chipButtons.forEach((b) => b.addEventListener('click', () => { if (!b.disabled) chat.send(b.textContent); }));
@@ -244,6 +301,7 @@ $('newChat').addEventListener('click', async () => {
 chat.token = PiChat.takeTokenFromHash();
 if (chat.token) {
   chat.connect().then(() => { syncStatus(); refreshInfo(); });
+  loadModels();
 } else {
   document.querySelector('.stage').innerHTML = '<div class="notoken">請用後端啟動時印出的 <b>open</b> 網址（帶 <code>#chat=</code>）開啟這一頁；在 Windows 上點兩下 <b>pi-chat-tunnel.bat</b> 即可。</div>';
   chipButtons.forEach((b) => (b.disabled = true));
