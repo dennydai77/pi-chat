@@ -187,6 +187,14 @@ const THEME = `
   .queried.yes::before { color: #4ade9b; }
   .note { border-left-color: rgba(139,123,255,.4); }
 
+  #tray { padding: 8px 4px 0; }
+  .chip { border-radius: 12px; background: rgba(18,17,40,.7); border-color: rgba(167,139,250,.3); }
+  .msg.user .files .chip { background: rgba(0,0,0,.18); border-color: rgba(255,255,255,.14); }
+  .msg.user .files img { border-radius: 10px; }
+  :host(.dropping) form { outline: 2px dashed rgba(167,139,250,.8); outline-offset: 3px; }
+  button.attach { align-self: center; width: 40px; height: 40px; padding: 0; border-radius: 50%; font-size: 20px; color: #cfc8ff;
+    background: rgba(139,123,255,.12); border: 1px solid rgba(167,139,250,.35); transition: background .2s, transform .2s; }
+  button.attach:hover:not(:disabled) { background: rgba(139,123,255,.25); transform: translateY(-1px); }
   form { margin: 8px 0 16px; padding: 10px 10px 10px 18px; gap: 10px; align-items: stretch; border-radius: 20px;
     background: linear-gradient(rgba(14,13,32,.82), rgba(14,13,32,.82)) padding-box,
                 linear-gradient(110deg, rgba(167,139,250,.6), rgba(255,255,255,.06) 45%, rgba(45,212,191,.55)) border-box;

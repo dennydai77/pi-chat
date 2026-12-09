@@ -29,9 +29,13 @@ function onCommand(c) {
     const [tokens, contextWindow] = process.env.FAKE_PI_CONTEXT.split('/').map(Number);
     return out({ type: 'response', id: c.id, command: c.type, success: true, data: { contextUsage: { tokens, contextWindow, percent: (tokens / contextWindow) * 100 } } });
   }
+  if (c.type === 'get_state' && process.env.FAKE_PI_IMAGES) {
+    const input = process.env.FAKE_PI_IMAGES === 'yes' ? ['text', 'image'] : ['text'];
+    return out({ type: 'response', id: c.id, command: c.type, success: true, data: { model: { provider: 'fake', id: 'fake-1', input } } });
+  }
   if (c.type !== 'prompt') return out({ type: 'response', id: c.id, command: c.type, success: false, error: 'unsupported' });
   const m = c.message;
-  log({ prompt: m, streamingBehavior: c.streamingBehavior ?? null });
+  log({ prompt: m, streamingBehavior: c.streamingBehavior ?? null, ...(c.images ? { images: c.images.map((i) => ({ type: i.type, mimeType: i.mimeType, length: i.data.length })) } : {}) });
   if (m === '/dialog') {
     out({ type: 'extension_ui_request', id: 'dlg-1', method: 'confirm', title: 'Really <b>do</b> it?', message: 'x' });
     return out({ type: 'response', id: c.id, command: 'prompt', success: true, data: { disposition: 'handled' } });
